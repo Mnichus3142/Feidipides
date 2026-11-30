@@ -9,31 +9,40 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestInsertLog(t *testing.T) {
+func TestInsertLogAndGetLogs(t *testing.T) {
 	t.Setenv("DB_FILE", ":memory:")
 
 	db, err := GetDB()
 	require.NoError(t, err)
 	defer db.Close()
 
-	err = InsertLog(context.Background(), db, "testhost", collector.LogEvent{
-		Time:        time.Now().UTC(),
+	require.NoError(t, InsertLog(context.Background(), db, "testhost", collector.LogEvent{
+		Time:        time.Date(2026, 11, 30, 21, 0, 0, 0, time.UTC),
 		ContainerID: "abc123",
 		Name:        "noise",
 		Stream:      "stderr",
 		Level:       "error",
 		Message:     "ERROR boom",
+	}))
+
+	containers, err := ListContainers(context.Background(), db)
+	require.NoError(t, err)
+	require.Len(t, containers, 1)
+	require.Equal(t, "noise", containers[0].Name)
+	require.Equal(t, "abc123", containers[0].RuntimeID)
+
+	rows, err := GetLogs(context.Background(), db, ListLogsFilter{
+		Hostname: "testhost",
+		Level:    "error",
+		Limit:    10,
 	})
 	require.NoError(t, err)
-
-	var hostname string
-	require.NoError(t, db.QueryRow(
-		`SELECT hostname FROM logs WHERE level = ?`, "error",
-	).Scan(&hostname))
-	require.Equal(t, "testhost", hostname)
+	require.Len(t, rows, 1)
+	require.Equal(t, "noise", rows[0].ContainerName)
+	require.Equal(t, "ERROR boom", rows[0].Message)
 }
 
-func TestInsertAlert(t *testing.T) {
+func TestInsertAlertAndGetByService(t *testing.T) {
 	t.Setenv("DB_FILE", ":memory:")
 
 	db, err := GetDB()
@@ -41,27 +50,56 @@ func TestInsertAlert(t *testing.T) {
 	defer db.Close()
 
 	ts := time.Date(2026, 11, 30, 21, 0, 0, 0, time.UTC)
-	err = InsertAlert(context.Background(), db, "testhost", AlertEvent{
+	require.NoError(t, InsertAlert(context.Background(), db, "testhost", AlertEvent{
 		Time:    ts,
 		Service: "billing-api",
 		Level:   "error",
 		Message: "payment failed",
+	}))
+
+	services, err := ListServices(context.Background(), db)
+	require.NoError(t, err)
+	require.Len(t, services, 1)
+	require.Equal(t, "billing-api", services[0].Name)
+
+	rows, err := GetLogs(context.Background(), db, ListLogsFilter{
+		Service: "billing-api",
+		Limit:   10,
 	})
 	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "billing-api", rows[0].Service)
+	require.Equal(t, "payment failed", rows[0].Message)
+}
 
-	var (
-		gotHost    string
-		gotService string
-		gotTS      string
-	)
-	require.NoError(t, db.QueryRow(
-		`SELECT hostname, service, ts FROM alerts WHERE message = ?`, "payment failed",
-	).Scan(&gotHost, &gotService, &gotTS))
-	require.Equal(t, "testhost", gotHost)
-	require.Equal(t, "billing-api", gotService)
-	require.Equal(t, ts.Format(time.RFC3339Nano), gotTS)
+func TestServiceContainerLinkCRUD(t *testing.T) {
+	t.Setenv("DB_FILE", ":memory:")
 
-	var logsCount int
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM logs`).Scan(&logsCount))
-	require.Equal(t, 0, logsCount)
+	db, err := GetDB()
+	require.NoError(t, err)
+	defer db.Close()
+
+	serviceID, err := EnsureService(context.Background(), db, "billing-api")
+	require.NoError(t, err)
+	containerID, err := EnsureContainer(context.Background(), db, "noise", "runtime-1")
+	require.NoError(t, err)
+
+	link, err := CreateServiceContainerLink(context.Background(), db, serviceID, containerID)
+	require.NoError(t, err)
+	require.Equal(t, "billing-api", link.ServiceName)
+	require.Equal(t, "noise", link.ContainerName)
+
+	got, err := GetServiceContainerLink(context.Background(), db, link.ID)
+	require.NoError(t, err)
+	require.Equal(t, link.ID, got.ID)
+
+	otherContainer, err := EnsureContainer(context.Background(), db, "other", "")
+	require.NoError(t, err)
+	updated, err := UpdateServiceContainerLink(context.Background(), db, link.ID, serviceID, otherContainer)
+	require.NoError(t, err)
+	require.Equal(t, "other", updated.ContainerName)
+
+	require.NoError(t, DeleteServiceContainerLink(context.Background(), db, link.ID))
+	_, err = GetServiceContainerLink(context.Background(), db, link.ID)
+	require.Error(t, err)
 }

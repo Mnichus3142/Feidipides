@@ -1,0 +1,358 @@
+basePath: /
+definitions:
+  api.AlertRequest:
+    properties:
+      level:
+        example: error
+        type: string
+      message:
+        example: payment failed
+        type: string
+      service:
+        example: billing-api
+        type: string
+      timestamp:
+        example: "2026-11-30T21:00:00Z"
+        type: string
+    type: object
+  api.ErrorResponse:
+    properties:
+      error:
+        example: message is required
+        type: string
+    type: object
+  api.LinkRequest:
+    properties:
+      container_id:
+        example: 1
+        type: integer
+      container_name:
+        example: noise
+        type: string
+      service_id:
+        example: 1
+        type: integer
+      service_name:
+        example: billing-api
+        type: string
+    type: object
+  api.StatusResponse:
+    properties:
+      status:
+        example: Alert saved
+        type: string
+    type: object
+  database.Container:
+    properties:
+      id:
+        type: integer
+      name:
+        type: string
+      runtime_id:
+        type: string
+    type: object
+  database.LogRow:
+    properties:
+      container_name:
+        type: string
+      level:
+        type: string
+      message:
+        type: string
+      service:
+        type: string
+      timestamp:
+        type: string
+    type: object
+  database.Service:
+    properties:
+      id:
+        type: integer
+      name:
+        type: string
+    type: object
+  database.ServiceContainerLink:
+    properties:
+      container_id:
+        type: integer
+      container_name:
+        type: string
+      id:
+        type: integer
+      service_id:
+        type: integer
+      service_name:
+        type: string
+    type: object
+info:
+  contact: {}
+  description: Aggregator for container logs and external service alerts.
+  title: Feidipides API
+  version: "1.0"
+paths:
+  /api/alerts:
+    post:
+      consumes:
+      - application/json
+      description: Stores an alert for a service. Level is optional and can be inferred
+        from message.
+      parameters:
+      - description: Alert payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.AlertRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.StatusResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Create external alert
+      tags:
+      - alerts
+  /api/containers:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/database.Container'
+            type: array
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: List containers
+      tags:
+      - catalog
+  /api/logs:
+    get:
+      description: Pass hostname for container logs, or service for alerts from that
+        service.
+      parameters:
+      - description: Host name (container logs)
+        in: query
+        name: hostname
+        type: string
+      - description: Service name (alerts)
+        in: query
+        name: service
+        type: string
+      - description: Filter by level
+        in: query
+        name: level
+        type: string
+      - default: 50
+        description: Max rows
+        in: query
+        name: limit
+        type: integer
+      - description: RFC3339 lower bound
+        in: query
+        name: since
+        type: string
+      - description: RFC3339 upper bound
+        in: query
+        name: until
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/database.LogRow'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: List logs or service alerts
+      tags:
+      - logs
+  /api/service-containers:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/database.ServiceContainerLink'
+            type: array
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: List service-container links
+      tags:
+      - links
+    post:
+      consumes:
+      - application/json
+      description: Provide either IDs or names for service and container. Many services
+        may map to one container.
+      parameters:
+      - description: Link payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.LinkRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/database.ServiceContainerLink'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Create service-container link
+      tags:
+      - links
+  /api/service-containers/{id}:
+    delete:
+      parameters:
+      - description: Link ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Delete service-container link
+      tags:
+      - links
+    get:
+      parameters:
+      - description: Link ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/database.ServiceContainerLink'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Get service-container link
+      tags:
+      - links
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Link ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Link payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.LinkRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/database.ServiceContainerLink'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Update service-container link
+      tags:
+      - links
+  /api/services:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/database.Service'
+            type: array
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: List services
+      tags:
+      - catalog
+swagger: "2.0"

@@ -11,10 +11,18 @@ import (
 	"github.com/Mnichus3142/Feidipides/api"
 	"github.com/Mnichus3142/Feidipides/collector"
 	"github.com/Mnichus3142/Feidipides/database"
+	_ "github.com/Mnichus3142/Feidipides/docs"
 	"github.com/Mnichus3142/Feidipides/logs"
 	"github.com/Mnichus3142/Feidipides/middleware"
 	"github.com/gin-gonic/gin"
+	swaggerFiles "github.com/swaggo/files"
+	ginSwagger "github.com/swaggo/gin-swagger"
 )
+
+// @title           Feidipides API
+// @version         1.0
+// @description     Aggregator for container logs and external service alerts.
+// @BasePath        /
 
 func main() {
 	// ======================================================
@@ -110,6 +118,13 @@ func main() {
 	})
 
 	// ======================================================
+	// Swagger UI
+	// ======================================================
+
+	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	slog.Info("[✓] Swagger UI ready", "url", "/swagger/index.html")
+
+	// ======================================================
 	// Protected API group
 	// ======================================================
 
@@ -117,10 +132,28 @@ func main() {
 	apiGroup.Use(middleware.Middleware())
 	{
 		// ======================================================
-		// Alerts endpoint
+		// Alerts / logs
 		// ======================================================
 
 		apiGroup.POST("/alerts", api.PostAlerts(db, hostname))
+		apiGroup.GET("/logs", api.GetLogs(db))
+
+		// ======================================================
+		// Catalog
+		// ======================================================
+
+		apiGroup.GET("/containers", api.ListContainers(db))
+		apiGroup.GET("/services", api.ListServices(db))
+
+		// ======================================================
+		// Service ↔ container links (CRUD)
+		// ======================================================
+
+		apiGroup.GET("/service-containers", api.ListServiceContainerLinks(db))
+		apiGroup.GET("/service-containers/:id", api.GetServiceContainerLink(db))
+		apiGroup.POST("/service-containers", api.CreateServiceContainerLink(db))
+		apiGroup.PUT("/service-containers/:id", api.UpdateServiceContainerLink(db))
+		apiGroup.DELETE("/service-containers/:id", api.DeleteServiceContainerLink(db))
 	}
 
 	// ======================================================
@@ -129,7 +162,7 @@ func main() {
 
 	go func() {
 		<-ctx.Done()
-		slog.Info("shutting down")
+		slog.Info("Shutting down")
 	}()
 
 	slog.Info("[✓] Starting server")

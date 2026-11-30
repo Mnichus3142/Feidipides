@@ -13,17 +13,35 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type alertRequest struct {
-	Service   string `json:"service"`
-	Level     string `json:"level"`
-	Message   string `json:"message"`
-	Timestamp string `json:"timestamp"`
+type AlertRequest struct {
+	Service   string `json:"service" example:"billing-api"`
+	Level     string `json:"level" example:"error"`
+	Message   string `json:"message" example:"payment failed"`
+	Timestamp string `json:"timestamp" example:"2026-11-30T21:00:00Z"`
 }
 
-// PostAlerts stores an external service alert. No container linking here.
+type StatusResponse struct {
+	Status string `json:"status" example:"Alert saved"`
+}
+
+type ErrorResponse struct {
+	Error string `json:"error" example:"message is required"`
+}
+
+// PostAlerts godoc
+// @Summary      Create external alert
+// @Description  Stores an alert for a service. Level is optional and can be inferred from message.
+// @Tags         alerts
+// @Accept       json
+// @Produce      json
+// @Param        body  body      AlertRequest  true  "Alert payload"
+// @Success      200   {object}  StatusResponse
+// @Failure      400   {object}  ErrorResponse
+// @Failure      500   {object}  ErrorResponse
+// @Router       /api/alerts [post]
 func PostAlerts(db *sql.DB, hostname string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req alertRequest
+		var req AlertRequest
 		if err := c.BindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid alert data"})
 			return

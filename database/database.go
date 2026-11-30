@@ -1,25 +1,38 @@
 package database
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
 	"os"
-	"strings"
 	"time"
-
-	"github.com/Mnichus3142/Feidipides/collector"
 
 	_ "modernc.org/sqlite"
 )
 
 const schema = `
+CREATE TABLE IF NOT EXISTS containers (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE,
+	runtime_id TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS services (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS service_containers (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+	container_id INTEGER NOT NULL REFERENCES containers(id) ON DELETE CASCADE,
+	UNIQUE(service_id, container_id)
+);
+
 CREATE TABLE IF NOT EXISTS logs (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	ts TEXT NOT NULL,
 	hostname TEXT NOT NULL DEFAULT '',
-	container_id TEXT NOT NULL,
-	container_name TEXT NOT NULL,
+	container_id INTEGER NOT NULL REFERENCES containers(id),
 	stream TEXT NOT NULL,
 	level TEXT NOT NULL,
 	message TEXT NOT NULL
@@ -29,20 +42,18 @@ CREATE INDEX IF NOT EXISTS idx_logs_ts ON logs(ts);
 CREATE INDEX IF NOT EXISTS idx_logs_container_ts ON logs(container_id, ts);
 CREATE INDEX IF NOT EXISTS idx_logs_level_ts ON logs(level, ts);
 CREATE INDEX IF NOT EXISTS idx_logs_hostname_ts ON logs(hostname, ts);
-`
 
-const alertsSchema = `
 CREATE TABLE IF NOT EXISTS alerts (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	ts TEXT NOT NULL,
 	hostname TEXT NOT NULL DEFAULT '',
-	service TEXT NOT NULL,
+	service_id INTEGER NOT NULL REFERENCES services(id),
 	level TEXT NOT NULL,
 	message TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alerts(ts);
-CREATE INDEX IF NOT EXISTS idx_alerts_service_ts ON alerts(service, ts);
+CREATE INDEX IF NOT EXISTS idx_alerts_service_ts ON alerts(service_id, ts);
 CREATE INDEX IF NOT EXISTS idx_alerts_level_ts ON alerts(level, ts);
 CREATE INDEX IF NOT EXISTS idx_alerts_hostname_ts ON alerts(hostname, ts);
 `
@@ -52,6 +63,42 @@ type AlertEvent struct {
 	Service string
 	Level   string
 	Message string
+}
+
+type ListLogsFilter struct {
+	Hostname string
+	Service  string
+	Level    string
+	Limit    int
+	Since    string
+	Until    string
+}
+
+type LogRow struct {
+	Timestamp     string `json:"timestamp"`
+	ContainerName string `json:"container_name,omitempty"`
+	Service       string `json:"service,omitempty"`
+	Level         string `json:"level"`
+	Message       string `json:"message"`
+}
+
+type Container struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	RuntimeID string `json:"runtime_id"`
+}
+
+type Service struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+type ServiceContainerLink struct {
+	ID            int64  `json:"id"`
+	ServiceID     int64  `json:"service_id"`
+	ServiceName   string `json:"service_name"`
+	ContainerID   int64  `json:"container_id"`
+	ContainerName string `json:"container_name"`
 }
 
 func GetDB() (*sql.DB, error) {
@@ -67,6 +114,10 @@ func GetDB() (*sql.DB, error) {
 
 	db.SetMaxOpenConns(1)
 
+	if _, err := db.Exec(`PRAGMA foreign_keys=ON;`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("pragma foreign_keys: %w", err)
+	}
 	if _, err := db.Exec(`PRAGMA journal_mode=WAL;`); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("pragma journal_mode: %w", err)
@@ -90,60 +141,22 @@ func GetDB() (*sql.DB, error) {
 }
 
 func Migrate(db *sql.DB) error {
-	if _, err := db.Exec(schema); err != nil {
+	var hasContainers int
+	if err := db.QueryRow(`
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'table' AND name = 'containers'`).Scan(&hasContainers); err != nil {
 		return err
 	}
 
-	_, err := db.Exec(`ALTER TABLE logs ADD COLUMN hostname TEXT NOT NULL DEFAULT ''`)
-	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
-		return err
-	}
-
-	return migrateAlerts(db)
-}
-
-func migrateAlerts(db *sql.DB) error {
-	var hasService int
-	err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('alerts') WHERE name = 'service'`).Scan(&hasService)
-	if err != nil {
-		return err
-	}
-
-	if hasService == 0 {
-		// Old alerts shape (container_*) or missing table — rebuild once.
-		if _, err := db.Exec(`DROP TABLE IF EXISTS alerts`); err != nil {
-			return err
+	if hasContainers == 0 {
+		// Old denormalized schema — wipe once and rebuild.
+		for _, table := range []string{"logs", "alerts", "service_containers", "services", "containers"} {
+			if _, err := db.Exec(`DROP TABLE IF EXISTS ` + table); err != nil {
+				return err
+			}
 		}
 	}
 
-	_, err = db.Exec(alertsSchema)
-	return err
-}
-
-func InsertLog(ctx context.Context, db *sql.DB, hostname string, event collector.LogEvent) error {
-	_, err := db.ExecContext(ctx, `
-		INSERT INTO logs (ts, hostname, container_id, container_name, stream, level, message)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		event.Time.UTC().Format(time.RFC3339Nano),
-		hostname,
-		event.ContainerID,
-		event.Name,
-		event.Stream,
-		event.Level,
-		event.Message,
-	)
-	return err
-}
-
-func InsertAlert(ctx context.Context, db *sql.DB, hostname string, event AlertEvent) error {
-	_, err := db.ExecContext(ctx, `
-		INSERT INTO alerts (ts, hostname, service, level, message)
-		VALUES (?, ?, ?, ?, ?)`,
-		event.Time.UTC().Format(time.RFC3339Nano),
-		hostname,
-		event.Service,
-		event.Level,
-		event.Message,
-	)
+	_, err := db.Exec(schema)
 	return err
 }
