@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/Mnichus3142/Feidipides/collector"
+	"github.com/Mnichus3142/Feidipides/database"
 	"github.com/Mnichus3142/Feidipides/logs"
 	"github.com/Mnichus3142/Feidipides/middleware"
 	"github.com/gin-gonic/gin"
@@ -37,13 +38,36 @@ func main() {
 	slog.Info("[✓] Jobs channel prepared")
 
 	// ======================================================
+	// Initialize DB
+	// ======================================================
+
+	db, err := database.GetDB()
+	if err != nil {
+		slog.Error("[✗] Failed to connect to database", "error", err)
+		return
+	}
+	defer db.Close()
+	slog.Info("[✓] Database ready")
+
+	// ======================================================
+	// Resolve hostname
+	// ======================================================
+
+	hostname, err := os.Hostname()
+	if err != nil {
+		slog.Error("[✗] Failed to get hostname", "error", err)
+		return
+	}
+	slog.Info("[✓] Hostname resolved", "hostname", hostname)
+
+	// ======================================================
 	// Initialize logs collector
 	// ======================================================
 
 	cli, err := collector.GetClient()
 	if err != nil {
 		slog.Error("[✗] Failed to create logs collector", "error", err)
-		panic(err)
+		return
 	}
 	defer cli.Close()
 
@@ -53,12 +77,12 @@ func main() {
 
 	if err = collector.CheckHealth(cli); err != nil {
 		slog.Error("[✗] Logs collector health check failed", "error", err)
-		panic(err)
+		return
 	}
 	slog.Info("[✓] Logs collector is healthy")
 
 	// ======================================================
-	// Start following container logs
+	// Start following container logs and save into DB
 	// ======================================================
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -68,13 +92,10 @@ func main() {
 	go collector.Run(ctx, cli, logEvents)
 	go func() {
 		for event := range logEvents {
-			slog.Info("container log",
-				"level", event.Level,
-				"container", event.Name,
-				"stream", event.Stream,
-				"time", event.Time,
-				"message", event.Message,
-			)
+			if err := database.InsertLog(ctx, db, hostname, event); err != nil {
+				slog.Error("failed to save log", "error", err, "container", event.Name)
+				continue
+			}
 		}
 	}()
 	slog.Info("[✓] Log collector started")
