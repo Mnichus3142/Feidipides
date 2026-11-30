@@ -23,8 +23,8 @@ func mapToken(tok string) string {
 	}
 }
 
-func levelRank(level string) int {
-	switch level {
+func Rank(level string) int {
+	switch strings.ToLower(strings.TrimSpace(level)) {
 	case "fatal":
 		return 5
 	case "error":
@@ -38,6 +38,10 @@ func levelRank(level string) int {
 	default:
 		return 0
 	}
+}
+
+func levelRank(level string) int {
+	return Rank(level)
 }
 
 func getOnlyLevel(msg string) string {

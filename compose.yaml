@@ -1,0 +1,29 @@
+services:
+  feidipides:
+    build: .
+    container_name: feidipides
+    ports:
+      - "${PORT:-8081}:8081"
+    # No env_file / .env on production. Defaults come from the image;
+    # override any of them with shell exports or docker run -e.
+    # Secrets must be provided at runtime (host env / -e), never from a file.
+    environment:
+      APP_ENV: production
+      DB_FILE: ${DB_FILE:-/data/logs.db}
+      DOCKER_HOST: ${DOCKER_HOST:-unix:///var/run/docker.sock}
+      PORT: ${PORT:-8081}
+      GIN_MODE: ${GIN_MODE:-release}
+      ALERT_MIN_LEVEL: ${ALERT_MIN_LEVEL:-error}
+      ALERT_COOLDOWN: ${ALERT_COOLDOWN:-300}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    volumes:
+      - feidipides-data:/data
+      # Docker: /var/run/docker.sock
+      # Podman rootless: /run/user/$UID/podman/podman.sock
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    restart: unless-stopped
+
+volumes:
+  feidipides-data:

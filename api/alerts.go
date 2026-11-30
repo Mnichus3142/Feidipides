@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/Mnichus3142/Feidipides/database"
 	"github.com/Mnichus3142/Feidipides/levelParser"
+	"github.com/Mnichus3142/Feidipides/notify"
 	"github.com/gin-gonic/gin"
 )
 
@@ -39,7 +41,7 @@ type ErrorResponse struct {
 // @Failure      400   {object}  ErrorResponse
 // @Failure      500   {object}  ErrorResponse
 // @Router       /api/alerts [post]
-func PostAlerts(db *sql.DB, hostname string) gin.HandlerFunc {
+func PostAlerts(db *sql.DB, hostname string, notifier *notify.Notifier) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req AlertRequest
 		if err := c.BindJSON(&req); err != nil {
@@ -83,6 +85,17 @@ func PostAlerts(db *sql.DB, hostname string) gin.HandlerFunc {
 			slog.Error("failed to save alert", "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save alert"})
 			return
+		}
+
+		if notifier != nil {
+			go notifier.Notify(context.WithoutCancel(c.Request.Context()), notify.Event{
+				Source:  service,
+				Kind:    "service",
+				Level:   level,
+				Message: message,
+				Host:    hostname,
+				Time:    ts,
+			})
 		}
 
 		c.JSON(http.StatusOK, gin.H{"status": "Alert saved"})

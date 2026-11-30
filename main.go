@@ -10,10 +10,12 @@ import (
 
 	"github.com/Mnichus3142/Feidipides/api"
 	"github.com/Mnichus3142/Feidipides/collector"
+	"github.com/Mnichus3142/Feidipides/config"
 	"github.com/Mnichus3142/Feidipides/database"
 	_ "github.com/Mnichus3142/Feidipides/docs"
 	"github.com/Mnichus3142/Feidipides/logs"
 	"github.com/Mnichus3142/Feidipides/middleware"
+	"github.com/Mnichus3142/Feidipides/notify"
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
@@ -25,6 +27,12 @@ import (
 // @BasePath        /
 
 func main() {
+	// ======================================================
+	// Config (.env only in development; defaults + overrides always)
+	// ======================================================
+
+	config.Load()
+
 	// ======================================================
 	// Logs preparation
 	// ======================================================
@@ -63,6 +71,13 @@ func main() {
 	slog.Info("[✓] Hostname resolved", "hostname", hostname)
 
 	// ======================================================
+	// Notifications (Discord / Telegram)
+	// ======================================================
+
+	notifier := notify.NewFromEnv()
+	slog.Info("[✓] Notifier ready")
+
+	// ======================================================
 	// Initialize logs collector
 	// ======================================================
 
@@ -98,6 +113,15 @@ func main() {
 				slog.Error("failed to save log", "error", err, "container", event.Name)
 				continue
 			}
+
+			go notifier.Notify(context.WithoutCancel(ctx), notify.Event{
+				Source:  event.Name,
+				Kind:    "container",
+				Level:   event.Level,
+				Message: event.Message,
+				Host:    hostname,
+				Time:    event.Time,
+			})
 		}
 	}()
 	slog.Info("[✓] Log collector started")
@@ -135,7 +159,7 @@ func main() {
 		// Alerts / logs
 		// ======================================================
 
-		apiGroup.POST("/alerts", api.PostAlerts(db, hostname))
+		apiGroup.POST("/alerts", api.PostAlerts(db, hostname, notifier))
 		apiGroup.GET("/logs", api.GetLogs(db))
 
 		// ======================================================
