@@ -53,6 +53,8 @@ func main() {
 	}
 	slog.Info("Logs collector is healthy")
 
+	collector.GetContainers(cli)
+
 	// ======================================================
 	// Initialize Gin router
 	// ======================================================
