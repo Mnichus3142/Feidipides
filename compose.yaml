@@ -21,20 +21,21 @@ services:
     restart: unless-stopped
 
   feidipides:
+    image: ghcr.io/mnichus3142/feidipides:${FEIDIPIDES_TAG:-latest}
     build: .
     container_name: feidipides
     user: "65532:65532"
     ports:
       - "${PORT:-8081}:8081"
-    # No env_file / .env on production. Defaults come from the image;
-    # override any of them with shell exports or docker run -e.
-    # Secrets must be provided at runtime (host env / -e), never from a file.
+    # Compose reads .env in this directory and substitutes ${VAR} below.
+    # The process inside the container does not open that file (APP_ENV=production).
+    # PORT in .env is only the host port. The app always listens on 8081.
     environment:
       APP_ENV: production
-      DB_FILE: ${DB_FILE:-/data/logs.db}
+      DB_FILE: /data/logs.db
       DOCKER_HOST: tcp://socket-proxy:2375
-      PORT: ${PORT:-8081}
-      GIN_MODE: ${GIN_MODE:-release}
+      PORT: "8081"
+      GIN_MODE: release
       ALERT_MIN_LEVEL: ${ALERT_MIN_LEVEL:-error}
       ALERT_COOLDOWN: ${ALERT_COOLDOWN:-300}
       API_TOKEN: ${API_TOKEN:-}
@@ -42,6 +43,12 @@ services:
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     volumes:
       - feidipides-data:/data
     networks:

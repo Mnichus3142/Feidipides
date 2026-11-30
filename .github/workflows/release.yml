@@ -1,0 +1,127 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    name: Test, build, and release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Image metadata
+        id: meta
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          OWNER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${OWNER}/feidipides"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "image=${IMAGE}" >> "${GITHUB_OUTPUT}"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+            ${{ steps.meta.outputs.image }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Make GHCR package public
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --method PUT \
+            -H "Accept: application/vnd.github+json" \
+            /user/packages/container/feidipides/visibility \
+            -f visibility=public
+
+      - name: Package compose bundle
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          STAGE="$(mktemp -d)"
+          mkdir -p "${STAGE}/deploy"
+          awk '!/^[[:space:]]*build: \.$/' compose.yaml > "${STAGE}/compose.yaml"
+          cp deploy/haproxy.cfg "${STAGE}/deploy/haproxy.cfg"
+          sed "s/^FEIDIPIDES_TAG=.*/FEIDIPIDES_TAG=${VERSION}/" .env.example > "${STAGE}/.env.example"
+          tar -C "${STAGE}" -czf "feidipides-${VERSION}.tar.gz" compose.yaml .env.example deploy/haproxy.cfg
+
+      - name: Build release notes
+        id: notes
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+        run: |
+          set -euo pipefail
+
+          PREVIOUS_TAG="$(git tag --list 'v*' --sort=-version:refname | awk -v cur="${VERSION}" '$0 != cur { print; exit }')"
+
+          {
+            echo "## Changes"
+            echo
+            if [ -n "${PREVIOUS_TAG}" ]; then
+              git log --pretty=format:'- %s' "${PREVIOUS_TAG}..${VERSION}"
+            else
+              git log --pretty=format:'- %s' "${VERSION}"
+            fi
+            echo
+            echo
+            echo "## How to run"
+            echo
+            echo "Unpack the attached \`feidipides-${VERSION}.tar.gz\`, or clone the repository."
+            echo
+            echo '```bash'
+            echo "cp .env.example .env"
+            echo "# set API_TOKEN in .env (the container exits when it is empty)"
+            echo "docker compose pull"
+            echo "docker compose up -d"
+            echo '```'
+            echo
+            echo "The archive already sets \`FEIDIPIDES_TAG\` to \`${VERSION}\`. In a clone, set that line in \`.env\` to pin this release."
+            echo
+            echo "Open http://localhost:8081"
+          } > release_notes.md
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Feidipides ${{ steps.meta.outputs.version }}
+          tag_name: ${{ steps.meta.outputs.version }}
+          body_path: release_notes.md
+          generate_release_notes: false
+          files: feidipides-${{ steps.meta.outputs.version }}.tar.gz

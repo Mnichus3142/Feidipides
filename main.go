@@ -150,8 +150,12 @@ func main() {
 	slog.Info("[✓] Gin router initialized")
 
 	// ======================================================
-	// Health endpoint
+	// Home and health
 	// ======================================================
+
+	r.GET("/", func(c *gin.Context) {
+		c.String(http.StatusOK, "Feidipides is running.\nHealth: /health\nAPI: /api (requires Authorization: Bearer token)\n")
+	})
 
 	r.GET("/health", func(c *gin.Context) {
 		c.Status(http.StatusOK)
