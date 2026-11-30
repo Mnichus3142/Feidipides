@@ -88,7 +88,7 @@ func PostAlerts(db *sql.DB, hostname string, notifier *notify.Notifier) gin.Hand
 		}
 
 		if notifier != nil {
-			go notifier.Notify(context.WithoutCancel(c.Request.Context()), notify.Event{
+			notifier.NotifyAsync(context.WithoutCancel(c.Request.Context()), notify.Event{
 				Source:  service,
 				Kind:    "service",
 				Level:   level,

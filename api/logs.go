@@ -2,6 +2,7 @@ package api
 
 import (
 	"database/sql"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -18,7 +19,7 @@ import (
 // @Param        hostname  query     string  false  "Host name (container logs)"
 // @Param        service   query     string  false  "Service name (alerts)"
 // @Param        level     query     string  false  "Filter by level"
-// @Param        limit     query     int     false  "Max rows"  default(50)
+// @Param        limit     query     int     false  "Max rows (1-200)"  default(50)
 // @Param        since     query     string  false  "RFC3339 lower bound"
 // @Param        until     query     string  false  "RFC3339 upper bound"
 // @Success      200       {array}   database.LogRow
@@ -49,8 +50,8 @@ func GetLogs(db *sql.DB) gin.HandlerFunc {
 			return
 		}
 
-		if query.Limit <= 0 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Limit must be greater than 0"})
+		if query.Limit <= 0 || query.Limit > database.MaxLogLimit {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("limit must be between 1 and %d", database.MaxLogLimit)})
 			return
 		}
 

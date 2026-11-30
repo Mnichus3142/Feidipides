@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/Mnichus3142/Feidipides/api"
 	"github.com/Mnichus3142/Feidipides/collector"
@@ -39,6 +41,11 @@ func main() {
 
 	logs.Prepare()
 	slog.Info("[✓] Logs handler ready")
+
+	if err := config.Validate(); err != nil {
+		slog.Error("[✗] Invalid configuration", "error", err)
+		os.Exit(1)
+	}
 
 	// ======================================================
 	// Load blacklisted IPs
@@ -114,7 +121,7 @@ func main() {
 				continue
 			}
 
-			go notifier.Notify(context.WithoutCancel(ctx), notify.Event{
+			notifier.NotifyAsync(context.WithoutCancel(ctx), notify.Event{
 				Source:  event.Name,
 				Kind:    "container",
 				Level:   event.Level,
@@ -131,6 +138,15 @@ func main() {
 	// ======================================================
 
 	r := gin.Default()
+	proxies, err := config.TrustedProxies()
+	if err != nil {
+		slog.Error("[✗] Invalid TRUSTED_PROXIES", "error", err)
+		os.Exit(1)
+	}
+	if err := r.SetTrustedProxies(proxies); err != nil {
+		slog.Error("[✗] Failed to set trusted proxies", "error", err)
+		os.Exit(1)
+	}
 	slog.Info("[✓] Gin router initialized")
 
 	// ======================================================
@@ -145,15 +161,17 @@ func main() {
 	// Swagger UI
 	// ======================================================
 
-	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
-	slog.Info("[✓] Swagger UI ready", "url", "/swagger/index.html")
+	if !config.Production() {
+		r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+		slog.Info("[✓] Swagger UI ready", "url", "/swagger/index.html")
+	}
 
 	// ======================================================
 	// Protected API group
 	// ======================================================
 
 	apiGroup := r.Group("/api")
-	apiGroup.Use(middleware.Middleware())
+	apiGroup.Use(middleware.RequireToken(), middleware.Middleware(), middleware.LimitBody())
 	{
 		// ======================================================
 		// Alerts / logs
@@ -184,15 +202,28 @@ func main() {
 	// Start server
 	// ======================================================
 
+	srv := &http.Server{
+		Addr:              ":" + os.Getenv("PORT"),
+		Handler:           r,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
 	go func() {
 		<-ctx.Done()
 		slog.Info("Shutting down")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			slog.Error("server shutdown", "error", err)
+		}
 	}()
 
 	slog.Info("[✓] Starting server")
-	err = r.Run()
-	if err != nil {
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("[✗] Failed to start server", "error", err)
-		return
+		os.Exit(1)
 	}
 }

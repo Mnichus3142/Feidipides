@@ -8,6 +8,9 @@ import (
 	"github.com/Mnichus3142/Feidipides/collector"
 )
 
+// MaxLogLimit is the largest page of logs or alerts a query may return.
+const MaxLogLimit = 200
+
 func InsertLog(ctx context.Context, db *sql.DB, hostname string, event collector.LogEvent) error {
 	containerID, err := EnsureContainer(ctx, db, event.Name, event.ContainerID)
 	if err != nil {
@@ -48,6 +51,9 @@ func InsertAlert(ctx context.Context, db *sql.DB, hostname string, event AlertEv
 func GetLogs(ctx context.Context, db *sql.DB, filter ListLogsFilter) ([]LogRow, error) {
 	if filter.Limit <= 0 {
 		filter.Limit = 50
+	}
+	if filter.Limit > MaxLogLimit {
+		filter.Limit = MaxLogLimit
 	}
 
 	if filter.Service != "" {

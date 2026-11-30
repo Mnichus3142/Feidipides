@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -64,4 +65,47 @@ func TestBelowMinLevelSkipped(t *testing.T) {
 		Time:    time.Now().UTC(),
 	})
 	require.Equal(t, int32(0), hits.Load())
+}
+
+func TestAllowPrunesExpiredKeys(t *testing.T) {
+	n := &Notifier{
+		cooldown: time.Hour,
+		lastSent: map[string]time.Time{
+			"container|old|error|stale": time.Now().Add(-2 * time.Hour),
+		},
+	}
+
+	ok := n.allow(Event{
+		Kind:    "container",
+		Source:  "noise",
+		Level:   "error",
+		Message: "fresh",
+	})
+	require.True(t, ok)
+	_, stale := n.lastSent["container|old|error|stale"]
+	require.False(t, stale)
+	_, fresh := n.lastSent["container|noise|error|fresh"]
+	require.True(t, fresh)
+}
+
+func TestDiscordDisablesMentions(t *testing.T) {
+	var raw []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	err := NewDiscord(server.URL).Send(context.Background(), "hello @everyone")
+	require.NoError(t, err)
+
+	var payload struct {
+		AllowedMentions struct {
+			Parse []string `json:"parse"`
+		} `json:"allowed_mentions"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &payload))
+	require.NotNil(t, payload.AllowedMentions.Parse)
+	require.Empty(t, payload.AllowedMentions.Parse)
+	require.Contains(t, string(raw), `"parse":[]`)
 }

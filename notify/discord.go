@@ -31,7 +31,12 @@ func (d *Discord) Send(ctx context.Context, content string) error {
 		return nil
 	}
 
-	body, err := json.Marshal(map[string]string{"content": content})
+	body, err := json.Marshal(map[string]any{
+		"content": content,
+		"allowed_mentions": map[string]any{
+			"parse": []string{},
+		},
+	})
 	if err != nil {
 		return err
 	}

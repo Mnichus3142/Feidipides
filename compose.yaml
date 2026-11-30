@@ -1,7 +1,29 @@
 services:
+  socket-proxy:
+    image: haproxy:3.2-alpine
+    container_name: feidipides-socket-proxy
+    # Root can open a host socket owned by root:docker. To run as another uid,
+    # set user and group_add to the socket's group (DOCKER_GID) on the host.
+    user: root
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+      - /var/lib/haproxy:rw,noexec,nosuid,size=16m
+    volumes:
+      - ./deploy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    networks:
+      - dockersock
+    restart: unless-stopped
+
   feidipides:
     build: .
     container_name: feidipides
+    user: "65532:65532"
     ports:
       - "${PORT:-8081}:8081"
     # No env_file / .env on production. Defaults come from the image;
@@ -10,20 +32,33 @@ services:
     environment:
       APP_ENV: production
       DB_FILE: ${DB_FILE:-/data/logs.db}
-      DOCKER_HOST: ${DOCKER_HOST:-unix:///var/run/docker.sock}
+      DOCKER_HOST: tcp://socket-proxy:2375
       PORT: ${PORT:-8081}
       GIN_MODE: ${GIN_MODE:-release}
       ALERT_MIN_LEVEL: ${ALERT_MIN_LEVEL:-error}
       ALERT_COOLDOWN: ${ALERT_COOLDOWN:-300}
+      API_TOKEN: ${API_TOKEN:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
     volumes:
       - feidipides-data:/data
-      # Docker: /var/run/docker.sock
-      # Podman rootless: /run/user/$UID/podman/podman.sock
-      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    networks:
+      - dockersock
+      - outbound
+    depends_on:
+      - socket-proxy
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
+
+networks:
+  dockersock:
+    internal: true
+  outbound:
 
 volumes:
   feidipides-data:

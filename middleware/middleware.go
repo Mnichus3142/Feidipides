@@ -35,11 +35,13 @@ func LoadBlacklist() {
 	}
 }
 
+const requestsPerMinute = 60
+
 func allowRequest(ip string) bool {
 	mu.Lock()
 	defer mu.Unlock()
 
-	if requests[ip] >= 5 {
+	if requests[ip] >= requestsPerMinute {
 		return false
 	}
 

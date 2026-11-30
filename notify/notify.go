@@ -21,6 +21,8 @@ type Event struct {
 	Time    time.Time
 }
 
+const notifySlots = 32
+
 type Notifier struct {
 	discord  *Discord
 	telegram *Telegram
@@ -29,6 +31,7 @@ type Notifier struct {
 
 	mu       sync.Mutex
 	lastSent map[string]time.Time
+	slots    chan struct{}
 }
 
 func NewFromEnv() *Notifier {
@@ -50,6 +53,7 @@ func NewFromEnv() *Notifier {
 		minLevel: minLevel,
 		cooldown: cooldown,
 		lastSent: make(map[string]time.Time),
+		slots:    make(chan struct{}, notifySlots),
 	}
 
 	if !n.Enabled() {
@@ -68,6 +72,23 @@ func NewFromEnv() *Notifier {
 
 func (n *Notifier) Enabled() bool {
 	return n != nil && ((n.discord != nil) || (n.telegram != nil))
+}
+
+// NotifyAsync runs Notify without blocking the caller.
+// At most notifySlots sends are in flight; further events are dropped.
+func (n *Notifier) NotifyAsync(ctx context.Context, event Event) {
+	if !n.Enabled() {
+		return
+	}
+	select {
+	case n.slots <- struct{}{}:
+		go func() {
+			defer func() { <-n.slots }()
+			n.Notify(ctx, event)
+		}()
+	default:
+		slog.Warn("notification dropped; too many in flight", "source", event.Source)
+	}
 }
 
 func (n *Notifier) Notify(ctx context.Context, event Event) {
@@ -103,6 +124,11 @@ func (n *Notifier) allow(event Event) bool {
 	defer n.mu.Unlock()
 
 	now := time.Now()
+	for k, last := range n.lastSent {
+		if now.Sub(last) >= n.cooldown {
+			delete(n.lastSent, k)
+		}
+	}
 	if last, ok := n.lastSent[key]; ok && now.Sub(last) < n.cooldown {
 		return false
 	}
