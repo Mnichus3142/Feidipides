@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/Mnichus3142/Feidipides/api"
 	"github.com/Mnichus3142/Feidipides/collector"
 	"github.com/Mnichus3142/Feidipides/database"
 	"github.com/Mnichus3142/Feidipides/logs"
@@ -29,13 +30,6 @@ func main() {
 
 	middleware.LoadBlacklist()
 	slog.Info("[✓] Blacklisted IPs loaded")
-
-	// ======================================================
-	// Prepare jobs channel
-	// ======================================================
-
-	jobsChannel := make(chan map[string]interface{}, 100)
-	slog.Info("[✓] Jobs channel prepared")
 
 	// ======================================================
 	// Initialize DB
@@ -119,24 +113,14 @@ func main() {
 	// Protected API group
 	// ======================================================
 
-	api := r.Group("/api")
-	api.Use(middleware.Middleware())
+	apiGroup := r.Group("/api")
+	apiGroup.Use(middleware.Middleware())
 	{
 		// ======================================================
 		// Alerts endpoint
 		// ======================================================
 
-		api.POST("/alerts", func(c *gin.Context) {
-			var job map[string]interface{}
-			if err := c.BindJSON(&job); err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid job data"})
-				return
-			}
-
-			jobsChannel <- job
-
-			c.JSON(http.StatusOK, gin.H{"status": "Job received"})
-		})
+		apiGroup.POST("/alerts", api.PostAlerts(db, hostname))
 	}
 
 	// ======================================================

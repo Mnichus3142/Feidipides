@@ -31,6 +31,29 @@ CREATE INDEX IF NOT EXISTS idx_logs_level_ts ON logs(level, ts);
 CREATE INDEX IF NOT EXISTS idx_logs_hostname_ts ON logs(hostname, ts);
 `
 
+const alertsSchema = `
+CREATE TABLE IF NOT EXISTS alerts (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	ts TEXT NOT NULL,
+	hostname TEXT NOT NULL DEFAULT '',
+	service TEXT NOT NULL,
+	level TEXT NOT NULL,
+	message TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alerts(ts);
+CREATE INDEX IF NOT EXISTS idx_alerts_service_ts ON alerts(service, ts);
+CREATE INDEX IF NOT EXISTS idx_alerts_level_ts ON alerts(level, ts);
+CREATE INDEX IF NOT EXISTS idx_alerts_hostname_ts ON alerts(hostname, ts);
+`
+
+type AlertEvent struct {
+	Time    time.Time
+	Service string
+	Level   string
+	Message string
+}
+
 func GetDB() (*sql.DB, error) {
 	path := os.Getenv("DB_FILE")
 	if path == "" {
@@ -71,13 +94,30 @@ func Migrate(db *sql.DB) error {
 		return err
 	}
 
-	// Existing DBs created before hostname column.
 	_, err := db.Exec(`ALTER TABLE logs ADD COLUMN hostname TEXT NOT NULL DEFAULT ''`)
 	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return err
 	}
 
-	return nil
+	return migrateAlerts(db)
+}
+
+func migrateAlerts(db *sql.DB) error {
+	var hasService int
+	err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('alerts') WHERE name = 'service'`).Scan(&hasService)
+	if err != nil {
+		return err
+	}
+
+	if hasService == 0 {
+		// Old alerts shape (container_*) or missing table — rebuild once.
+		if _, err := db.Exec(`DROP TABLE IF EXISTS alerts`); err != nil {
+			return err
+		}
+	}
+
+	_, err = db.Exec(alertsSchema)
+	return err
 }
 
 func InsertLog(ctx context.Context, db *sql.DB, hostname string, event collector.LogEvent) error {
@@ -89,6 +129,19 @@ func InsertLog(ctx context.Context, db *sql.DB, hostname string, event collector
 		event.ContainerID,
 		event.Name,
 		event.Stream,
+		event.Level,
+		event.Message,
+	)
+	return err
+}
+
+func InsertAlert(ctx context.Context, db *sql.DB, hostname string, event AlertEvent) error {
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO alerts (ts, hostname, service, level, message)
+		VALUES (?, ?, ?, ?, ?)`,
+		event.Time.UTC().Format(time.RFC3339Nano),
+		hostname,
+		event.Service,
 		event.Level,
 		event.Message,
 	)

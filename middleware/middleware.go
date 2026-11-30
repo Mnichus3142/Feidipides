@@ -59,8 +59,6 @@ func Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ip := c.ClientIP()
 
-		println(blacklistedIps[ip])
-
 		if blacklistedIps[ip] {
 			c.AbortWithStatus(403)
 			return
