@@ -105,6 +105,8 @@ Open:
 
 ### Useful curls
 
+Full curl cookbook (params, bodies, status codes, typical flow): **[wiki/API.md](wiki/API.md)**.
+
 Development ignores `Authorization` when `API_TOKEN` is empty. Set the token and send it when you want to exercise the same check production uses:
 
 ```bash
@@ -115,13 +117,6 @@ curl -s -X POST "http://localhost:8081/api/alerts" \
 
 curl -s -H "Authorization: Bearer ${API_TOKEN}" \
   "http://localhost:8081/api/logs?hostname=$(hostname)&limit=20"
-curl -s -H "Authorization: Bearer ${API_TOKEN}" \
-  "http://localhost:8081/api/logs?service=billing-api&limit=20"
-
-curl -s -X POST "http://localhost:8081/api/service-containers" \
-  -H "Authorization: Bearer ${API_TOKEN}" \
-  -H "Content-Type: application/json" \
-  -d '{"service_name":"billing-api","container_name":"noise"}'
 ```
 
 ## Development
@@ -133,6 +128,8 @@ go run github.com/swaggo/swag/cmd/swag@latest init -g main.go -o docs --parseDep
 ```
 
 ## API overview
+
+Curl cookbook with request/response details: **[wiki/API.md](wiki/API.md)**.
 
 | Method | Path | Purpose |
 |---|---|---|
