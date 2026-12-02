@@ -12,6 +12,7 @@ import (
 	"github.com/Mnichus3142/Feidipides/database"
 	"github.com/Mnichus3142/Feidipides/levelParser"
 	"github.com/Mnichus3142/Feidipides/notify"
+	"github.com/Mnichus3142/Feidipides/stream"
 	"github.com/gin-gonic/gin"
 )
 
@@ -41,7 +42,7 @@ type ErrorResponse struct {
 // @Failure      400   {object}  ErrorResponse
 // @Failure      500   {object}  ErrorResponse
 // @Router       /api/alerts [post]
-func PostAlerts(db *sql.DB, hostname string, notifier *notify.Notifier) gin.HandlerFunc {
+func PostAlerts(db *sql.DB, hostname string, notifier *notify.Notifier, hub *stream.Hub) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req AlertRequest
 		if err := c.BindJSON(&req); err != nil {
@@ -85,6 +86,20 @@ func PostAlerts(db *sql.DB, hostname string, notifier *notify.Notifier) gin.Hand
 			slog.Error("failed to save alert", "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save alert"})
 			return
+		}
+
+		if hub != nil {
+			hub.Publish(stream.Event{
+				Kind:     stream.KindService,
+				Hostname: hostname,
+				Service:  service,
+				Row: database.LogRow{
+					Timestamp: ts.UTC().Format(time.RFC3339Nano),
+					Service:   service,
+					Level:     level,
+					Message:   message,
+				},
+			})
 		}
 
 		if notifier != nil {

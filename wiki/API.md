@@ -106,6 +106,61 @@ curl -s -X POST "$BASE/api/alerts" \
 
 ---
 
+## Live WebSocket streams
+
+REST stays for history and curl. WebSockets push **new** events only (no backlog on connect).
+Load history with `GET /api/logs`, then open a socket for live updates.
+
+Auth (same `API_TOKEN` as REST):
+
+- query: `?token=<API_TOKEN>` (browsers)
+- or header: `Authorization: Bearer <API_TOKEN>` (CLI / websocat)
+
+When `API_TOKEN` is empty in development, the socket is open (same as REST).
+
+### `GET /api/ws/logs` — live container logs
+
+| Query      | Required | Description |
+|------------|----------|-------------|
+| `hostname` | yes      | host to follow |
+| `level`    | no       | exact level filter |
+| `token`    | if set   | API token |
+
+Each message is one JSON `LogRow` with `container_name`.
+
+```bash
+# websocat (example)
+websocat "ws://localhost:8081/api/ws/logs?hostname=$(hostname)&token=${API_TOKEN}"
+```
+
+```ts
+const ws = new WebSocket(
+  `ws://localhost:8081/api/ws/logs?hostname=${host}&token=${token}`
+);
+ws.onmessage = (e) => console.log(JSON.parse(e.data));
+```
+
+### `GET /api/ws/alerts` — live service alerts
+
+| Query     | Required | Description |
+|-----------|----------|-------------|
+| `service` | yes      | service name to follow |
+| `level`   | no       | exact level filter |
+| `token`   | if set   | API token |
+
+Each message is one JSON `LogRow` with `service`.
+
+```bash
+websocat "ws://localhost:8081/api/ws/alerts?service=billing-api&token=${API_TOKEN}"
+```
+
+Events are published **after** a successful SQLite insert (collector log or `POST /api/alerts`).
+
+**400** before upgrade — missing `hostname` / `service`  
+**401** — bad/missing token when `API_TOKEN` is set
+
+---
+
 ## Logs / reading alerts
 
 ### `GET /api/logs` — query

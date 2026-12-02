@@ -52,7 +52,8 @@ Podman rootless: uncomment `DOCKER_SOCK` in `.env` (see `.env.example`).
 - Stores logs and external alerts in SQLite
 - Normalizes container/service catalogs with manual many-to-one linking
 - HTTP API. Swagger UI is registered only when `APP_ENV` is not `production`
-- Bearer token on `/api` when `API_TOKEN` is set (required in production)
+- Live WebSocket streams for container logs and service alerts (`/api/ws/logs`, `/api/ws/alerts`); history stays on REST
+- Bearer token on `/api` when `API_TOKEN` is set (required in production); WebSockets also accept `?token=`
 - Optional Discord webhook / Telegram bot alerts for `error+` events
 
 ## Requirements
@@ -138,6 +139,10 @@ Curl cookbook with request/response details: **[wiki/API.md](wiki/API.md)**.
 | GET | `/swagger/*` | Swagger UI (development only) |
 | POST | `/api/alerts` | Ingest external service alert |
 | GET | `/api/logs` | Query logs (`hostname`) or alerts (`service`) |
+| GET | `/api/ws/logs` | Live container log stream (WebSocket; `?hostname=` + `?token=` or Bearer) |
+| GET | `/api/ws/alerts` | Live service alert stream (WebSocket; `?service=` + `?token=` or Bearer) |
 | GET | `/api/containers` | List known containers |
 | GET | `/api/services` | List known services |
 | CRUD | `/api/service-containers` | Manual service↔container links |
+
+WebSockets are live-only; use `GET /api/logs` for history. Details: [wiki/API.md](wiki/API.md).

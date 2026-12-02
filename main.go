@@ -18,6 +18,7 @@ import (
 	"github.com/Mnichus3142/Feidipides/logs"
 	"github.com/Mnichus3142/Feidipides/middleware"
 	"github.com/Mnichus3142/Feidipides/notify"
+	"github.com/Mnichus3142/Feidipides/stream"
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
@@ -112,6 +113,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	hub := stream.NewHub()
+
 	logEvents := make(chan collector.LogEvent, 256)
 	go collector.Run(ctx, cli, logEvents)
 	go func() {
@@ -120,6 +123,17 @@ func main() {
 				slog.Error("failed to save log", "error", err, "container", event.Name)
 				continue
 			}
+
+			hub.Publish(stream.Event{
+				Kind:     stream.KindContainer,
+				Hostname: hostname,
+				Row: database.LogRow{
+					Timestamp:     event.Time.UTC().Format(time.RFC3339Nano),
+					ContainerName: event.Name,
+					Level:         event.Level,
+					Message:       event.Message,
+				},
+			})
 
 			notifier.NotifyAsync(context.WithoutCancel(ctx), notify.Event{
 				Source:  event.Name,
@@ -154,7 +168,7 @@ func main() {
 	// ======================================================
 
 	r.GET("/", func(c *gin.Context) {
-		c.String(http.StatusOK, "Feidipides is running.\nHealth: /health\nAPI: /api (requires Authorization: Bearer token)\n")
+		c.String(http.StatusOK, "Feidipides is running.\nHealth: /health\nAPI: /api (requires Authorization: Bearer token)\nWS: /api/ws/logs /api/ws/alerts\n")
 	})
 
 	r.GET("/health", func(c *gin.Context) {
@@ -175,31 +189,42 @@ func main() {
 	// ======================================================
 
 	apiGroup := r.Group("/api")
-	apiGroup.Use(middleware.RequireToken(), middleware.Middleware(), middleware.LimitBody())
+	apiGroup.Use(middleware.Middleware())
 	{
-		// ======================================================
-		// Alerts / logs
-		// ======================================================
+		rest := apiGroup.Group("")
+		rest.Use(middleware.RequireToken(), middleware.LimitBody())
+		{
+			// ======================================================
+			// Alerts / logs
+			// ======================================================
 
-		apiGroup.POST("/alerts", api.PostAlerts(db, hostname, notifier))
-		apiGroup.GET("/logs", api.GetLogs(db))
+			rest.POST("/alerts", api.PostAlerts(db, hostname, notifier, hub))
+			rest.GET("/logs", api.GetLogs(db))
 
-		// ======================================================
-		// Catalog
-		// ======================================================
+			// ======================================================
+			// Catalog
+			// ======================================================
 
-		apiGroup.GET("/containers", api.ListContainers(db))
-		apiGroup.GET("/services", api.ListServices(db))
+			rest.GET("/containers", api.ListContainers(db))
+			rest.GET("/services", api.ListServices(db))
 
-		// ======================================================
-		// Service ↔ container links (CRUD)
-		// ======================================================
+			// ======================================================
+			// Service ↔ container links (CRUD)
+			// ======================================================
 
-		apiGroup.GET("/service-containers", api.ListServiceContainerLinks(db))
-		apiGroup.GET("/service-containers/:id", api.GetServiceContainerLink(db))
-		apiGroup.POST("/service-containers", api.CreateServiceContainerLink(db))
-		apiGroup.PUT("/service-containers/:id", api.UpdateServiceContainerLink(db))
-		apiGroup.DELETE("/service-containers/:id", api.DeleteServiceContainerLink(db))
+			rest.GET("/service-containers", api.ListServiceContainerLinks(db))
+			rest.GET("/service-containers/:id", api.GetServiceContainerLink(db))
+			rest.POST("/service-containers", api.CreateServiceContainerLink(db))
+			rest.PUT("/service-containers/:id", api.UpdateServiceContainerLink(db))
+			rest.DELETE("/service-containers/:id", api.DeleteServiceContainerLink(db))
+		}
+
+		ws := apiGroup.Group("")
+		ws.Use(middleware.RequireTokenWS())
+		{
+			ws.GET("/ws/logs", api.StreamLogs(hub))
+			ws.GET("/ws/alerts", api.StreamAlerts(hub))
+		}
 	}
 
 	// ======================================================
